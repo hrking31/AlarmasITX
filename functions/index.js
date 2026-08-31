@@ -117,91 +117,150 @@ exports.notificarTemperatura = onValueUpdated(
 );
 
 // MONITOREO DE ENERGÍA (AC Y GENERADOR)
+//
+// ANTI-REBOTE (arreglo provisional del lado del servidor)
+// El relé que informa el estado de la planta rebota al abrir y al cerrar, y el
+// arranque del motor mete ruido eléctrico. El ESP envía cada uno de esos
+// falsos flancos (1 → 0 → 1 en milisegundos) y antes cada uno generaba su
+// propia notificación: "encendida" y "apagada" casi al mismo tiempo.
+//
+// Aquí se espera a que la señal se estabilice y solo se notifica si el estado
+// real terminó siendo distinto del último ya confirmado, que se guarda en
+// /estado_confirmado. Los cambios legítimos están separados por unos 5 minutos
+// (la planta arranca 5 min después del corte y se apaga 5 min después de que
+// vuelve la red), así que esta espera no puede perder ningún evento real.
+//
+// La solución de fondo es filtrar el rebote en el ESP (filters: delayed_on /
+// delayed_off en el binary_sensor). Esto lo cubre mientras tanto y no estorba
+// cuando se haga.
+const DEBOUNCE_MS = 20 * 1000;
+
+const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Marca un cambio como "ya notificado", de forma atómica.
+// Devuelve true solo para la ejecución que gana la transición: si varios
+// rebotes lanzaron varias ejecuciones a la vez, únicamente una notifica.
+const confirmarCambio = async (db, campo, valor) => {
+  const res = await db
+      .ref(`/estado_confirmado/${campo}`)
+      .transaction((confirmado) => {
+        if (confirmado === valor) return; // otra ejecución ya lo notificó
+        return valor;
+      });
+
+  return res.committed;
+};
+
 exports.notificarEnergia = onValueUpdated(
-    "/monitoreo_energia",
+    {
+      ref: "/monitoreo_energia",
+      timeoutSeconds: 120, // debe superar DEBOUNCE_MS con margen
+    },
     async (event) => {
       const antes = event.data.before.val();
       const despues = event.data.after.val();
       const db = admin.database();
 
-      // FILTRO DE CAMBIOS REALES
+      // FILTRO RÁPIDO: si no cambió ni Ac ni Planta salimos sin esperar.
+      // También corta el re-disparo que provoca esta misma función cuando
+      // actualiza el horómetro más abajo.
       const cambioAc = antes?.Ac !== despues?.Ac;
       const cambioPlanta = antes?.Planta !== despues?.Planta;
 
       if (!cambioAc && !cambioPlanta) return null;
 
-      // LECTURA DE CONFIG TELEGRAMA
-      const snap = await db.ref("/configuracion/telegram").get();
-      const {botToken, receptores} = snap.val() || {};
+      // ESPERA DE ESTABILIZACIÓN (deja pasar el rebote)
+      await esperar(DEBOUNCE_MS);
+
+      // Se relee el estado YA estabilizado, no el que traía el evento
+      const [actualSnap, confirmadoSnap, configSnap] = await Promise.all([
+        db.ref("/monitoreo_energia").get(),
+        db.ref("/estado_confirmado").get(),
+        db.ref("/configuracion/telegram").get(),
+      ]);
+
+      const actual = actualSnap.val() || {};
+      const {botToken, receptores} = configSnap.val() || {};
+
       if (!botToken || !receptores) return null;
 
-      // MENSAJES
-      const mensajes = [];
-      let necesitaActualizarHorometro = false;
+      // PRIMERA EJECUCIÓN: se toma como referencia el estado previo al evento,
+      // así este primer cambio también se notifica con normalidad.
+      let confirmado = confirmadoSnap.val();
 
-      if (cambioAc) {
-        mensajes.push(
-        despues?.Ac === 0 ?
-          `✅ *ENERGÍA ELÉCTRICA RESTABLECIDA*\n🔌 Status: *AC ONLINE*` :
-          `⚠️ *CORTE DE ENERGÍA ELÉCTRICA*\n🔌 Status: *AC OFFLINE*`,
-        );
+      if (!confirmado) {
+        const res = await db.ref("/estado_confirmado").transaction((cur) => {
+          if (cur) return; // otra ejecución ya lo creó
+          return {
+            Ac: antes?.Ac ?? 0,
+            Planta: antes?.Planta ?? 0,
+            engineStartTimestamp: antes?.engineStartTimestamp || 0,
+          };
+        });
+
+        confirmado = res.snapshot.val() || {};
       }
 
-      if (cambioPlanta) {
-        if (despues?.Planta === 0) {
-          necesitaActualizarHorometro = true;
-
-          const duracion =
-          (despues?.engineStopTimestamp || 0) -
-          (despues?.engineStartTimestamp || 0);
-
-          mensajes.push(
-              `✅ *PLANTA ELÉCTRICA APAGADA*\n⏱️ Ciclo: *${msAHorometroSBL(
-                  duracion,
-              )}*\n⚙️ Status: *REPOSO*`,
-          );
-        } else {
-          mensajes.push(
-              `⚠️ *PLANTA ELÉCTRICA ENCENDIDA*\n⚙️ Status: *GENERADOR ACTIVO*`,
-          );
-        }
-      }
-
-      const mensajeFinalTexto = mensajes.join("\n\n");
+      const acActual = actual.Ac ?? 0;
+      const plantaActual = actual.Planta ?? 0;
 
       try {
-        const tareas = [];
+        // RED ELÉCTRICA (AC)
+        // Se notifica por separado de la planta: entre un evento y el otro
+        // pasan unos 5 minutos, nunca deben salir juntos en un mismo mensaje.
+        if (acActual !== confirmado.Ac && await confirmarCambio(db, "Ac", acActual)) {
+          const mensajeAc = acActual === 0 ?
+            `✅ *ENERGÍA ELÉCTRICA RESTABLECIDA*\n🔌 Status: *AC ONLINE*` :
+            `⚠️ *CORTE DE ENERGÍA ELÉCTRICA*\n🔌 Status: *AC OFFLINE*`;
 
-        // ENVIÓ A TELEGRAM
-        tareas.push(enviarTelegram(botToken, receptores, mensajeFinalTexto));
-
-        if (necesitaActualizarHorometro) {
-          const ref = db.ref("/monitoreo_energia");
-
-          await ref.transaction((current) => {
-            if (!current) return current;
-
-            const start = current.engineStartTimestamp || 0;
-            const stop = current.engineStopTimestamp || 0;
-
-            // Evitar duplicación
-            if (current.lastEngineStopProcessed === stop) {
-              return current;
-            }
-
-            const diff = stop - start;
-
-            if (diff > 0) {
-              current.totalMsAcumulados = (current.totalMsAcumulados || 0) + diff;
-
-              current.lastEngineStopProcessed = stop;
-            }
-
-            return current;
-          });
+          await enviarTelegram(botToken, receptores, mensajeAc);
         }
 
-        await Promise.all(tareas);
+        // PLANTA ELÉCTRICA
+        if (plantaActual !== confirmado.Planta && await confirmarCambio(db, "Planta", plantaActual)) {
+          if (plantaActual === 1) {
+            // Se guarda aparte la hora de arranque confirmada. Un rebote
+            // durante el apagado hace que el ESP pise engineStartTimestamp con
+            // la hora del rebote; si midiéramos el ciclo con ese valor, el
+            // horómetro registraría segundos en lugar de horas.
+            await db
+                .ref("/estado_confirmado/engineStartTimestamp")
+                .set(actual.engineStartTimestamp || Date.now());
+
+            await enviarTelegram(
+                botToken,
+                receptores,
+                `⚠️ *PLANTA ELÉCTRICA ENCENDIDA*\n⚙️ Status: *GENERADOR ACTIVO*`,
+            );
+          } else {
+            const stop = actual.engineStopTimestamp || Date.now();
+            const start = confirmado.engineStartTimestamp || actual.engineStartTimestamp || 0;
+            const duracion = start > 0 && stop > start ? stop - start : 0;
+
+            await enviarTelegram(
+                botToken,
+                receptores,
+                `✅ *PLANTA ELÉCTRICA APAGADA*\n⏱️ Ciclo: *${msAHorometroSBL(duracion)}*\n⚙️ Status: *REPOSO*`,
+            );
+
+            // HORÓMETRO
+            if (duracion > 0) {
+              await db.ref("/monitoreo_energia").transaction((current) => {
+                if (!current) return current;
+
+                // Evita duplicar si esta misma parada ya se acumuló
+                if (current.lastEngineStopProcessed === stop) return current;
+
+                current.totalMsAcumulados = (current.totalMsAcumulados || 0) + duracion;
+                current.lastEngineStopProcessed = stop;
+
+                return current;
+              });
+            }
+
+            await db.ref("/estado_confirmado/engineStartTimestamp").set(0);
+          }
+        }
       } catch (error) {
         console.error("❌ Error general:", error);
       }

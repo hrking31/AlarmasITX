@@ -29,6 +29,7 @@ React 19 SPA (Vite + Tailwind v4) backed entirely by Firebase — Realtime Datab
 - `/sensores/{Sala_1..4}/{temperatura,humedad,bateria,estado}` — live sensor readings
 - `/heartbeat/{Sala_1..4}/{timestamp,online}` — last-seen liveness per device
 - `/monitoreo_energia` — `{Ac, Planta, engineStartTimestamp, engineStopTimestamp, totalMsAcumulados, lastEngineStopProcessed}` for grid/generator state and the hour-meter accumulator
+- `/estado_confirmado` — `{Ac, Planta, engineStartTimestamp}`: último estado de energía **ya notificado** por Telegram. Lo escribe solo `notificarEnergia` vía Admin SDK (no requiere reglas de seguridad); la app no lo lee. Es el guardia anti-rebote del relé, ver abajo.
 - `/configuracion/telegram` — `{botToken, receptores[]}`
 - `/configuracion/umbral/alto` — high-temperature alert threshold
 - `/configuracion/horas` — visible hour range for charts
@@ -47,12 +48,30 @@ Los ESP32/ESP8266 que alimentan `/sensores`, `/heartbeat` y `/monitoreo_energia`
 
 ### Cloud Functions (`functions/index.js`) — all 5 are the only backend logic, no REST API
 - `notificarTemperatura` — RTDB trigger on `/sensores/{salaId}/temperatura`; alerts on crossing `umbral/alto`, tracks state in `/alertas/{salaId}` to only notify on transitions
-- `notificarEnergia` — RTDB trigger on `/monitoreo_energia`; alerts on AC/generator transitions and, on generator-off, folds the completed run into `totalMsAcumulados` via a transaction keyed on `lastEngineStopProcessed` (idempotency guard against duplicate writes)
+- `notificarEnergia` — RTDB trigger on `/monitoreo_energia`; alerts on AC/generator transitions and, on generator-off, folds the completed run into `totalMsAcumulados` via a transaction keyed on `lastEngineStopProcessed` (idempotency guard against duplicate writes). Lleva un anti-rebote de 20 s contra el traqueteo del relé — ver "Anti-rebote del relé de la planta" abajo antes de tocarla
 - `verificarConexionSensores` — every 5 min; flags a room offline if its heartbeat is >2 min stale
 - `respaldarHistorialDiario` — 00:01 America/Bogota; flattens yesterday's `/grafica` into the Firestore `historicos` doc
 - `limpiarGraficaHistorica` — 03:00 America/Bogota; deletes yesterday's RTDB `/grafica` node (only once the Firestore backup exists) and purges `historicos` docs older than 60 days
 
 The hour-meter ("horómetro") is dual-tracked: the Cloud Function accumulates `totalMsAcumulados` only when the generator stops, while the client (`ContadorPlanta.jsx`) extrapolates the live-running value in the UI as `totalMsAcumulados + (Date.now() - engineStartTimestamp)` when the generator is currently on. A manual calibration path exists (`ModalUpdateHorometro` → `handleUpdateMs` in `Dashboard.jsx`) that overwrites `totalMsAcumulados` directly and resets `engineStartTimestamp` to 0.
+
+#### Anti-rebote del relé de la planta (parche del 2026-08-31, provisional)
+
+El relé que informa el estado del generador **rebota** al abrir y al cerrar, y el arranque del motor mete ruido eléctrico. El ESP (`AcPlantaSBL.yaml`) no filtra esos falsos flancos: manda cada uno a `/monitoreo_energia` (`1 → 0 → 1` en milisegundos). Eso causaba **dos notificaciones casi simultáneas** ("ENCENDIDA" y "APAGADA") y además corrompía el horómetro, porque un rebote durante el apagado pisa `engineStartTimestamp` con la hora del rebote y el ciclo terminaba midiéndose en segundos en vez de horas.
+
+`notificarEnergia` lo compensa del lado del servidor:
+
+1. Filtra rápido si no cambió ni `Ac` ni `Planta` (esto además corta el re-disparo que la propia función provoca al escribir el horómetro).
+2. Espera `DEBOUNCE_MS` (20 s) a que la señal se estabilice.
+3. **Relee** `/monitoreo_energia`: nunca confía en el `after` del evento, que puede ser un rebote.
+4. Compara contra `/estado_confirmado` y notifica solo si el estado real cambió, usando una transacción por campo (`confirmarCambio`) para que, de las varias ejecuciones que lanza un mismo rebote, **solo una** envíe el mensaje.
+5. Al confirmar el arranque guarda `engineStartTimestamp` en `/estado_confirmado` y mide el ciclo con **ese** valor, no con el que llega del ESP.
+
+**Restricción del sitio (no deducible del código):** el ATS tiene retardo — la planta arranca ~5 min después del corte de red, y se apaga ~5 min después de que la red vuelve. Por eso los avisos de `Ac` y de `Planta` se envían **siempre por separado**, nunca agrupados en un mismo mensaje, y por eso una ventana de 20 s no puede perder ningún evento real. Si se toca `DEBOUNCE_MS`, `timeoutSeconds: 120` del trigger debe seguir siendo bastante mayor.
+
+**Arreglo de fondo pendiente (en el ESP, fuera de este repo):** `filters: delayed_on: 3s` / `delayed_off: 5s` en el `binary_sensor` del GPIO 4 de `AcPlantaSBL.yaml`, comparar contra el global en `on_state` en vez de usar `on_press`/`on_release` (evita reescribir el timestamp de arranque al reiniciarse el ESP), validar `now.is_valid()` antes de usar la hora SNTP, y un condensador de 100 nF entre el pin y GND. Este parche del servidor no estorba cuando eso se haga.
+
+**Estado del despliegue (2026-08-31):** desplegado y activo en producción (`notificarEnergia`, us-central1). **Ojo con la cuenta al desplegar:** solo `hrey0727@gmail.com` tiene acceso al proyecto `alarmas-itx`. Con otra cuenta, `firebase deploy` falla con `Missing permissions ... iam.serviceAccounts.ActAs`, que parece un problema de IAM pero solo significa cuenta equivocada — se comprueba con `firebase projects:list` (si `alarmas-itx` no sale en la lista, es eso). Desplegar con `firebase deploy --only functions --account hrey0727@gmail.com`.
 
 ### Frontend gotchas
 - `src/Views/index.js` aliases `ViewDashboard` straight to `Components/Dashboard/Dashboard.jsx` — `src/Views/ViewDashboard/ViewDashboard.jsx` is dead code, not part of the routing.
