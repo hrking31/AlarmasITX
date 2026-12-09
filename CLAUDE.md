@@ -122,3 +122,9 @@ El relé que informa el estado del generador **rebota** al abrir y al cerrar, y 
 ### Conventions
 - UI copy, in-code comments, and commit messages are in Spanish; commits follow Conventional Commits (`feat:`, `fix:`, `refactor:`).
 - Design language is a dark-mode-first "cyberpunk/neon" aesthetic (`DarkModeContext` persists to `localStorage`, defaults to dark); keep new UI consistent with the existing glassmorphism/neon-border Tailwind patterns rather than introducing a different visual style.
+
+### Cabeceras de hosting (2026-12-09, sin desplegar)
+- `firebase.json` añade cabeceras de seguridad a todo el sitio (nosniff, X-Frame-Options DENY, Referrer-Policy, Permissions-Policy, HSTS sin `includeSubDomains`, COOP `same-origin`) y caché `immutable` para `/assets/**` y `/workbox-*.js`. `index.html`, `sw.js` y `manifest.webmanifest` siguen con `no-cache`.
+- La política de contenido va en modo AVISO (`Content-Security-Policy-Report-Only`): no bloquea nada. Después de desplegar, abrir la app y el panel con la consola del navegador y revisar que no avise nada; solo entonces cambiar la cabecera a `Content-Security-Policy`.
+- Si se edita el script en línea de `index.html` (modo oscuro), hay que recalcular su huella `sha256` en la política.
+- Las funciones corren `npm run lint` antes de `firebase deploy` (`predeploy`).
