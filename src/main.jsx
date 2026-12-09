@@ -7,6 +7,7 @@ import { AuthProvider } from "./Context/AuthContext.jsx";
 import { NotificationProvider } from "./Context/NotificationContext.jsx";
 import { DarkModeProvider } from "./Context/DarkModeContext";
 import Notificaciones from "./Components/Notificaciones/Notificaciones.jsx";
+import ActualizacionPWA from "./Components/ActualizacionPWA/ActualizacionPWA.jsx";
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
@@ -16,6 +17,7 @@ createRoot(document.getElementById("root")).render(
           <BrowserRouter>
             <App />
             <Notificaciones />
+            <ActualizacionPWA />
           </BrowserRouter>
         </NotificationProvider>
       </AuthProvider>

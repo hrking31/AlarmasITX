@@ -1,0 +1,67 @@
+{
+  /*
+    Reglas de la Realtime Database — Alarmas ITX
+
+    Todo lo que no aparece aquí queda cerrado (por ejemplo /estado_confirmado y
+    /pruebas, que solo escriben las Cloud Functions con el SDK de administrador,
+    el cual no pasa por estas reglas).
+
+    PENDIENTE (depende de los ESP, que escriben por REST sin credenciales): sensores,
+    heartbeat, monitoreo_energia y grafica siguen abiertos a escritura. Plan: poner
+    un token en el firmware y validar la forma de los datos (.validate). Ver
+    "Pendientes para el día de los ESP" en CLAUDE.md.
+  */
+  "rules": {
+    "sensores": {
+      ".read": true,
+      ".write": true
+    },
+
+    "grafica": {
+      ".read": true,
+      "Sala_1": { ".read": true, ".write": true },
+      "Sala_2": { ".read": true, ".write": true },
+      "Sala_3": { ".read": true, ".write": true },
+      "Sala_4": { ".read": true, ".write": true }
+    },
+
+    "heartbeat": {
+      ".read": true,
+      "Sala_1": { ".read": true, ".write": true },
+      "Sala_2": { ".read": true, ".write": true },
+      "Sala_3": { ".read": true, ".write": true },
+      "Sala_4": { ".read": true, ".write": true },
+      "Sala_sb": { ".read": true, ".write": true }
+    },
+
+    "monitoreo_energia": {
+      ".read": true,
+      ".write": true
+    },
+
+    /*
+      Configuración. El tablero público solo necesita el umbral y las horas
+      visibles. El token del bot de Telegram y los receptores (/telegram) los lee
+      y escribe solo un ADMINISTRADOR: quien lleve la marca "admin" en su sesión
+      (la pone el servidor al crear la cuenta; ver crearUsuario y
+      functions/scripts/hacer-admin.js). Desplegar estas reglas SOLO después de
+      marcar a los administradores y de que vuelvan a iniciar sesión; si no, el
+      panel de configuración no podría guardar nada.
+    */
+    "configuracion": {
+      ".read": "auth != null && auth.token.admin === true",
+      ".write": "auth != null && auth.token.admin === true",
+      "umbral": { ".read": true },
+      "horas": { ".read": true }
+    },
+
+    /*
+      Estado de alerta por sala. Lo escribe solo el servidor; la app lo lee para
+      pintar la tarjeta en rojo (estado, hora del último aviso y desde cuándo).
+    */
+    "alertas": {
+      ".read": true,
+      ".write": false
+    }
+  }
+}

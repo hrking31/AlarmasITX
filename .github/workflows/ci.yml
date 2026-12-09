@@ -1,0 +1,45 @@
+# Revisión automática.
+#
+# - Pull request a main y push a main: revisa el código, corre las pruebas y compila.
+# - Solo revisa: NO publica nada (la app y las funciones se despliegan a mano con Firebase).
+
+name: Revisar
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Si llegan dos cambios seguidos, el segundo cancela al primero
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Revisar el código (ESLint)
+        run: npm run lint
+
+      - name: Pruebas (lógica de las Cloud Functions)
+        run: npm test
+
+      - name: Compilar
+        run: npm run build

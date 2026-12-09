@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useDarkMode } from "../../Context/DarkModeContext";
 import { FaChevronLeft, FaChevronRight, FaCalendarAlt } from "react-icons/fa";
+import { fechaBogota } from "../../utils/fechas";
 
 export default function DateOnlyPicker({
   fechaSeleccionada,
@@ -71,7 +72,7 @@ export default function DateOnlyPicker({
 
       <button
         onClick={() => cambiarDia(1)}
-        disabled={fechaSeleccionada === new Date().toLocaleDateString("sv-SE")}
+        disabled={fechaSeleccionada === fechaBogota()}
         className="p-1.5 bg-slate-200 dark:bg-slate-800 rounded-md text-slate-400 dark:text-cyan-400 disabled:opacity-20"
       >
         <FaChevronRight size={10} />

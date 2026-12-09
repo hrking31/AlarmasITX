@@ -1,7 +1,9 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { database } from "../../Firebase/Firebase";
+import { database, functions } from "../../Firebase/Firebase";
 import { ref, update, onValue } from "firebase/database";
+import { httpsCallable } from "firebase/functions";
+import { validarReceptor } from "../../utils/receptores";
 import {
   FaTelegramPlane,
   FaKey,
@@ -9,7 +11,6 @@ import {
   FaTrashAlt,
   FaRegLightbulb,
   FaTemperatureHigh,
-  FaTimes,
   FaUsers,
   FaChartLine,
 } from "react-icons/fa";
@@ -19,6 +20,8 @@ import { useDarkMode } from "../../Context/DarkModeContext";
 import { IoShieldCheckmarkSharp } from "react-icons/io5";
 import Loading from "../Loading/Loading.jsx";
 import Footer from "../../Components/Footer/Footer.jsx";
+import CrearCuenta from "../CrearCuenta/CrearCuenta.jsx";
+import ListaAdministradores from "../ListaAdministradores/ListaAdministradores.jsx";
 
 const SALAS = ["Sala_1", "Sala_2", "Sala_3", "Sala_4"];
 
@@ -67,7 +70,7 @@ function UsersList({ chatList, onRemove }) {
 export default function ControlDashboard() {
   const navigate = useNavigate();
   const { showNotif, confirmAction } = useNotificationContext();
-  const { logout } = useAuth();
+  const { logout, esAdmin } = useAuth();
   const { darkMode, setDarkMode } = useDarkMode();
   const [token, setToken] = useState("");
   const [isTokenSaved, setIsTokenSaved] = useState(false);
@@ -78,7 +81,9 @@ export default function ControlDashboard() {
   const [tempPorSala, setTempPorSala] = useState({});
   const [horasMax, setHorasMax] = useState("");
   const [loading, setLoading] = useState(true);
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [probando, setProbando] = useState(false);
+  // Cambia al crear una cuenta, para que la lista de administradores se vuelva a leer
+  const [recargaAdmins, setRecargaAdmins] = useState(0);
 
   const handlerLogout = async () => {
     await logout();
@@ -140,27 +145,70 @@ export default function ControlDashboard() {
   const handleAddChat = async (e) => {
     e.preventDefault();
 
-    if (chatName && chatId) {
-      const nuevoReceptor = {
-        id: chatId,
-        name: chatName,
-      };
-      const nuevaLista = [...chatList, nuevoReceptor];
-      try {
-        await update(ref(database, "configuracion/telegram"), {
-          receptores: nuevaLista,
-        });
+    // Nombre y Chat ID completos, el ID numérico y no repetido (utils/receptores.js)
+    const validacion = validarReceptor(chatList, chatName, chatId);
 
-        showNotif("success", `Terminal: Receptor ${chatName} vinculado`);
+    if (!validacion.ok) {
+      showNotif("warning", validacion.motivo);
+      return;
+    }
 
-        setChatName("");
-        setChatId("");
-      } catch (error) {
-        console.error(error);
-        showNotif("error", "Fallo en la sincronización de protocolo");
+    const nuevaLista = [...chatList, validacion.receptor];
+    try {
+      await update(ref(database, "configuracion/telegram"), {
+        receptores: nuevaLista,
+      });
+
+      showNotif(
+        "success",
+        `Terminal: Receptor ${validacion.receptor.name} vinculado`,
+      );
+
+      setChatName("");
+      setChatId("");
+    } catch (error) {
+      console.error(error);
+      showNotif("error", "Fallo en la sincronización de protocolo");
+    }
+  };
+
+  // Envía un mensaje de prueba a todos los receptores (lo manda el servidor, por el
+  // mismo camino que una alerta real) y muestra quién lo recibió y quién no
+  const handleTestTelegram = async () => {
+    const seguro = await confirmAction(
+      `Se enviará un mensaje de prueba a ${chatList.length} receptor(es). ¿Continuar?`,
+    );
+    if (!seguro) return;
+
+    setProbando(true);
+    try {
+      const enviarPrueba = httpsCallable(functions, "enviarPruebaTelegram");
+      const { data } = await enviarPrueba();
+      const resultados = data?.resultados || [];
+      const fallidos = resultados.filter((r) => !r.ok);
+
+      if (fallidos.length === 0) {
+        showNotif(
+          "success",
+          `Prueba enviada: ${resultados.length} de ${resultados.length} receptores lo recibieron`,
+        );
+      } else {
+        const detalle = fallidos
+          .map((r) => `${r.nombre || r.id} (${r.motivo})`)
+          .join("; ");
+        showNotif(
+          "warning",
+          `Prueba: ${resultados.length - fallidos.length} de ${resultados.length} lo recibieron. Fallaron: ${detalle}`,
+        );
       }
-    } else {
-      showNotif("warning", "Datos insuficientes para la vinculación");
+    } catch (error) {
+      console.error(error);
+      showNotif(
+        "error",
+        error?.message || "No se pudo enviar la prueba de Telegram",
+      );
+    } finally {
+      setProbando(false);
     }
   };
 
@@ -236,23 +284,23 @@ export default function ControlDashboard() {
   return (
     <div className="h-svh flex flex-col overflow-y-auto scrollbar-custom bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-500">
       {/* HEADER */}
-      <header className="w-full mx-auto px-4 pt-2 md:px-10 flex justify-between items-center shrink-0 md:py-6 bg-slate-50 dark:bg-slate-950 transition-colors duration-500">
-        <div className="flex items-center gap-2 md:gap-4">
+      <header className="sticky top-0 z-20 pb-2 min-[700px]:static min-[700px]:pb-0 w-full mx-auto px-4 pt-2 min-[700px]:px-10 flex justify-between items-center shrink-0 min-[700px]:py-6 bg-slate-50 dark:bg-slate-950 transition-colors duration-500">
+        <div className="flex items-center gap-2 min-[700px]:gap-4">
           <button
-            className="bg-blue-500/10 dark:bg-blue-500/20 p-2 md:p-3 rounded-xl border border-blue-500/20 dark:border-blue-500/30 transition-transform active:scale-95 shadow-sm"
+            className="bg-blue-500/10 dark:bg-blue-500/20 p-2 min-[700px]:p-3 rounded-xl border border-blue-500/20 dark:border-blue-500/30 transition-transform active:scale-95 shadow-sm"
             onClick={() => {
               handlerLogout();
               navigate("/");
             }}
           >
-            <FaTelegramPlane className="text-xl md:text-2xl text-blue-500 dark:text-blue-400" />
+            <FaTelegramPlane className="text-xl min-[700px]:text-2xl text-blue-500 dark:text-blue-400" />
           </button>
 
           <div>
-            <h1 className="text-lg md:text-2xl font-black uppercase italic tracking-tighter leading-none dark:text-white text-slate-800">
+            <h1 className="text-lg min-[700px]:text-2xl font-black uppercase italic tracking-tighter leading-none dark:text-white text-slate-800">
               Control <span className="text-emerald-500">Notificaciones</span>
             </h1>
-            <p className="text-[9px] md:text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-[0.2em]">
+            <p className="text-[9px] min-[700px]:text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-[0.2em]">
               Módulo de enlace Telegram
             </p>
           </div>
@@ -260,10 +308,10 @@ export default function ControlDashboard() {
 
         <button
           onClick={() => setDarkMode(!darkMode)}
-          className="p-2 md:p-3 rounded-xl bg-white dark:bg-slate-900 shadow-md border border-slate-200 dark:border-slate-800 active:scale-90 transition-all hover:bg-slate-50 dark:hover:bg-slate-800"
+          className="p-2 min-[700px]:p-3 rounded-xl bg-white dark:bg-slate-900 shadow-md border border-slate-200 dark:border-slate-800 active:scale-90 transition-all hover:bg-slate-50 dark:hover:bg-slate-800"
         >
           <FaRegLightbulb
-            className={`w-4 h-4 md:w-5 md:h-5 ${
+            className={`w-4 h-4 min-[700px]:w-5 min-[700px]:h-5 ${
               !darkMode ? "text-amber-500" : "text-emerald-500"
             }`}
           />
@@ -271,9 +319,14 @@ export default function ControlDashboard() {
       </header>
 
       {/* ÁREA DE CONFIGURACIÓN */}
-      <div className="flex-1 grid grid-cols-12 w-full mx-auto px-4 pt-4 md:pb-4 md:px-10 gap-4 md:items-center">
+      {/* Una sola cuadrícula con todas las tarjetas. Celular: apiladas a todo el
+          ancho (la página se desplaza). Tablet (desde 700 px): 4 filas de igual alto
+          que llenan la pantalla sin desplazarla. Pantalla grande (desde 1100 px):
+          2 filas, 4 tarjetas arriba y 3 abajo. Si la ventana es más baja que el
+          mínimo, la página se desplaza en vez de cortar las tarjetas. */}
+      <div className="grid grid-cols-12 w-full mx-auto px-4 pt-4 pb-4 min-[700px]:px-6 min-[800px]:px-10 gap-4 min-[700px]:flex-1 min-[700px]:min-h-[640px] min-[800px]:min-h-[1000px] min-[1100px]:min-h-[560px] min-[700px]:items-stretch min-[700px]:auto-rows-[minmax(0,1fr)] min-[800px]:grid-rows-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.8fr)] min-[1100px]:grid-rows-[minmax(0,1fr)_minmax(0,1fr)]">
         {/* SECCIÓN TOKEN */}
-        <section className="flex flex-col md:max-h-80 md:min-h-65 lg:max-h-90 lg:min-h-75 col-span-12 md:col-span-6 md:row-start-1 lg:col-span-3 bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl shadow-sm hover:border-emerald-500/30 transition-all">
+        <section className="flex flex-col min-[700px]:min-h-0 min-[700px]:h-full col-span-12 min-[700px]:col-span-4 min-[1100px]:col-span-3 bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl shadow-sm hover:border-emerald-500/30 transition-all">
           <div className="flex items-center gap-3 mb-2">
             <FaKey className="text-emerald-500" />
             <h2 className="font-black uppercase tracking-widest text-xs text-slate-500 dark:text-slate-400">
@@ -293,17 +346,17 @@ export default function ControlDashboard() {
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
                   placeholder="Paste Token..."
-                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-sm font-mono text-emerald-600 dark:text-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2 min-[1100px]:p-4 text-sm font-mono text-emerald-600 dark:text-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                 />
               </div>
               <div className="flex flex-col ">
-                <button className="w-full bg-emerald-600 hover:bg-emerald-500 text-white dark:text-slate-950 font-black py-2 md:py-3 rounded-lg text-[10px] uppercase tracking-widest transition-all">
+                <button className="w-full bg-emerald-600 hover:bg-emerald-500 text-white dark:text-slate-950 font-black py-2 min-[1100px]:py-4 rounded-lg text-[10px] uppercase tracking-widest transition-all">
                   Vincular
                 </button>
               </div>
             </form>
           ) : (
-            <div className="flex-1 flex items-center justify-center">
+            <div className="flex-1 flex flex-col items-center justify-center gap-3">
               <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-xl p-3 flex items-center justify-between w-full max-w-sm">
                 <div className="flex items-center gap-2">
                   <IoShieldCheckmarkSharp className="text-xl text-emerald-500 animate-pulse" />
@@ -318,12 +371,21 @@ export default function ControlDashboard() {
                   Reset
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={handleTestTelegram}
+                disabled={probando || chatList.length === 0}
+                className="w-full max-w-sm bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white dark:text-slate-950 font-black py-2 rounded-lg text-[10px] uppercase tracking-widest transition-all"
+              >
+                {probando ? "Enviando..." : "Enviar mensaje de prueba"}
+              </button>
             </div>
           )}
         </section>
 
         {/* SECCIÓN ALERTAS TEMPERATURA */}
-        <section className="flex flex-col md:max-h-80 md:min-h-65 lg:max-h-90 lg:min-h-75 col-span-6 md:col-span-6 md:row-2 lg:col-span-3 lg:row-auto bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl shadow-sm hover:border-blue-500/30 transition-all">
+        <section className="flex flex-col min-[700px]:min-h-0 min-[700px]:h-full col-span-12 min-[700px]:col-span-4 min-[1100px]:col-span-3 bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl shadow-sm hover:border-blue-500/30 transition-all">
           <div className="flex items-center gap-3 mb-2">
             <FaTemperatureHigh className="text-orange-500" />
             <h2 className="font-black uppercase tracking-widest text-xs text-slate-500 dark:text-slate-400">
@@ -369,12 +431,12 @@ export default function ControlDashboard() {
                   }
                 }}
                 placeholder={`Máx °C — ${salaSeleccionada.replace("_", " ")}`}
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-sm font-mono text-orange-600 dark:text-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-500"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2 min-[1100px]:p-4 text-sm font-mono text-orange-600 dark:text-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-500"
               />
             </div>
 
             <div className="flex flex-col ">
-              <button className="mt-auto w-full bg-orange-600 hover:bg-orange-500 text-white font-black py-2 md:py-3 rounded-lg text-[10px] uppercase tracking-widest">
+              <button className="mt-auto w-full bg-orange-600 hover:bg-orange-500 text-white font-black py-2 min-[1100px]:py-4 rounded-lg text-[10px] uppercase tracking-widest">
                 Actualizar {salaSeleccionada.replace("_", " ")}
               </button>
             </div>
@@ -382,7 +444,7 @@ export default function ControlDashboard() {
         </section>
 
         {/* SECCIÓN VISUALIZACIÓN GRÁFICA */}
-        <section className="flex flex-col md:max-h-80 md:min-h-65 lg:max-h-90 lg:min-h-75 col-span-6 md:col-span-6 md:row-2 lg:col-span-3 lg:row-auto bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl shadow-sm hover:border-blue-500/30 transition-all">
+        <section className="flex flex-col min-[700px]:min-h-0 min-[700px]:h-full col-span-12 min-[700px]:col-span-4 min-[1100px]:col-span-3 bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl shadow-sm hover:border-blue-500/30 transition-all">
           <div className="flex items-center gap-3 mb-2">
             <FaChartLine className="text-yellow-500" />
             <h2 className="font-black uppercase tracking-widest text-xs text-slate-500 dark:text-slate-400">
@@ -420,12 +482,12 @@ export default function ControlDashboard() {
                 max={24}
                 step={1}
                 placeholder="Horas"
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-sm font-mono text-orange-600 dark:text-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-500"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2 min-[1100px]:p-4 text-sm font-mono text-orange-600 dark:text-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-500"
               />
             </div>
 
             <div className="flex flex-col ">
-              <button className="mt-auto w-full bg-yellow-600 hover:bg-yellow-500 text-white font-black py-2 md:py-3 rounded-lg text-[10px] uppercase tracking-widest">
+              <button className="mt-auto w-full bg-yellow-600 hover:bg-yellow-500 text-white font-black py-2 min-[1100px]:py-4 rounded-lg text-[10px] uppercase tracking-widest">
                 Actualizar Horas
               </button>
             </div>
@@ -433,7 +495,7 @@ export default function ControlDashboard() {
         </section>
 
         {/* SECCIÓN NUEVO RECEPTOR */}
-        <section className="flex flex-col md:max-h-80 md:min-h-65 lg:max-h-90 lg:min-h-75 col-span-12 md:col-span-6 md:row-auto lg:col-span-3 lg:row-auto bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl shadow-sm hover:border-blue-500/30 transition-all">
+        <section className="flex flex-col min-[700px]:min-h-0 min-[700px]:h-full col-span-12 min-[700px]:order-4 min-[1100px]:order-none min-[700px]:col-span-6 min-[1100px]:col-span-3 bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl shadow-sm hover:border-blue-500/30 transition-all">
           <div className="flex items-center gap-3 mb-2">
             <FaUserPlus className="text-blue-500" />
             <h2 className="font-black uppercase tracking-widest text-xs text-slate-500 dark:text-slate-400">
@@ -444,7 +506,7 @@ export default function ControlDashboard() {
             onSubmit={handleAddChat}
             className="flex flex-col flex-1 justify-evenly gap-2"
           >
-            <div className="space-y-3 md:space-y-6">
+            <div className="space-y-2 min-[1100px]:space-y-6">
               <input
                 id="receptor-nombre"
                 name="receptor-nombre"
@@ -452,7 +514,7 @@ export default function ControlDashboard() {
                 placeholder="Responsable"
                 value={chatName}
                 onChange={(e) => setChatName(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-sm text-slate-600 dark:text-slate-300 focus:outline-none"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2 min-[1100px]:p-4 text-sm text-slate-600 dark:text-slate-300 focus:outline-none"
               />
               <input
                 id="receptor-chat-id"
@@ -461,45 +523,21 @@ export default function ControlDashboard() {
                 placeholder="Chat ID"
                 value={chatId}
                 onChange={(e) => setChatId(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 text-sm font-mono text-blue-600 dark:text-blue-400 focus:outline-none"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2 min-[1100px]:p-4 text-sm font-mono text-blue-600 dark:text-blue-400 focus:outline-none"
               />
             </div>
 
             <div className="flex flex-col gap-4">
-              <button className="w-full bg-blue-600 hover:bg-blue-500 text-white font-black py-2 md:py-3 rounded-lg text-[10px] uppercase tracking-widest">
+              <button className="w-full bg-blue-600 hover:bg-blue-500 text-white font-black py-2 min-[1100px]:py-4 rounded-lg text-[10px] uppercase tracking-widest">
                 Registrar ID
               </button>
             </div>
           </form>
-
-          {/* BOTON PARA ABRIR MODAL VISIBLE SOLO MOVIL */}
-          <div className="mt-2">
-            <button
-              onClick={() => setIsModalOpen(true)}
-              className="md:hidden w-full bg-white dark:bg-slate-900/30 border border-slate-200 dark:border-slate-800 rounded-lg px-6 py-3 flex justify-between items-center shadow-sm hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-            >
-              <div className="flex items-center gap-2">
-                <FaUsers className="text-[20px] text-blue-500" />
-                <h3 className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                  Nodos de Recepción
-                </h3>
-              </div>
-
-              <span
-                className={`px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-500 text-[9px] font-mono font-bold border border-emerald-500/20 ${
-                  chatList.length > 0 ? "animate-pulse" : ""
-                }`}
-              >
-                {chatList.length} Online
-              </span>
-            </button>
-          </div>
         </section>
-      </div>
 
-      {/* LISTA DE NODOS PC */}
-      <div className="flex-1 hidden md:block w-full mx-auto px-4 md:px-10 min-h-50">
-        <section className="bg-white dark:bg-slate-900/30 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col shadow-sm overflow-hidden md:h-full">
+        {/* LISTA DE NODOS DE RECEPCIÓN */}
+      <div className="col-span-12 min-[700px]:order-6 min-[1100px]:order-none min-[700px]:col-span-6 min-[1100px]:col-span-4 min-[700px]:h-full min-[700px]:min-h-0">
+        <section className="bg-white dark:bg-slate-900/30 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col shadow-sm overflow-hidden min-[700px]:h-full">
           <div className="bg-slate-100 dark:bg-slate-800/50 px-6 py-3 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center">
             <h3 className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
               <FaUsers className="text-[20px] text-blue-500" />
@@ -511,42 +549,24 @@ export default function ControlDashboard() {
                 chatList.length > 0 ? "animate-pulse" : ""
               }`}
             >
-              {chatList.length} Online
+              {chatList.length} registrados
             </span>
           </div>
 
-          <div className="md:flex flex-col overflow-y-auto">
+          <div className="min-[700px]:flex flex-col overflow-y-auto max-h-72 min-[700px]:max-h-none min-[700px]:flex-1 min-[700px]:min-h-0">
             <UsersList chatList={chatList} onRemove={removeChat} />
           </div>
         </section>
       </div>
 
-      {/* MODAL LISTA DE NODOS PARA MÓVIL */}
-      {isModalOpen && (
-        <div className="md:hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-300 p-4">
-          <div className="w-full max-w-md max-h-[80vh] bg-white dark:bg-slate-900 rounded-3xl border border-slate-800 flex flex-col overflow-hidden shadow-2xl animate-in slide-in-from-bottom duration-500">
-            {/* Header Modal */}
-            <div className="p-8 py-4 flex justify-between items-center border-b border-slate-100 dark:border-slate-800">
-              <div>
-                <h3 className="text-lg font-black uppercase italic dark:text-white">
-                  Lista de <span className="text-emerald-500">Receptores</span>
-                </h3>
-                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">
-                  {chatList.length} Dispositivos
-                </p>
-              </div>
-
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="p-3 bg-slate-100 dark:bg-slate-800 rounded-2xl text-slate-500"
-              >
-                <FaTimes />
-              </button>
-            </div>
-            <UsersList chatList={chatList} onRemove={removeChat} />
-          </div>
-        </div>
+      {/* ADMINISTRADORES: crear cuentas y lista (visible en todos los tamaños) */}
+      {esAdmin && (
+        <>
+          <CrearCuenta onCreada={() => setRecargaAdmins((n) => n + 1)} />
+          <ListaAdministradores recarga={recargaAdmins} />
+        </>
       )}
+      </div>
 
       <Footer />
     </div>

@@ -1,7 +1,11 @@
 import { useState, useEffect } from "react";
 import { useDarkMode } from "../../Context/DarkModeContext";
-
-const DURACION_CICLO = 6 * 60 * 1000; // 6 minutos
+import {
+  estaEncendida,
+  tiempoAcumuladoMs,
+  textoHorometro,
+  desplazamientoCasillaRoja,
+} from "../../utils/horometro";
 
 // Casilla
 const DigitoCasilla = ({
@@ -29,21 +33,10 @@ const DigitoCasilla = ({
 
   // Si es rojo calculamos el desplazamiento en base al tiempo real acumulado + tiempo de encendido actual
   if (esRojo) {
-    let tiempoActualMs = Number(totalMsAcumulados) || 0;
-
-    const plantaEncendida = estado === true || estado === 1;
-
-    if (plantaEncendida && engineStartTimestamp) {
-      tiempoActualMs += now - engineStartTimestamp;
-    }
-
-    // Total de décimas acumuladas
-    const totalDecimas = tiempoActualMs / DURACION_CICLO;
-    // Parte entera dentro de 0–9
-    const decimaActual = Math.floor(totalDecimas) % 10;
-    // Parte decimal (progreso)
-    const progreso = totalDecimas % 1;
-    desplazamiento = (decimaActual + progreso) * 28;
+    // (la cuenta está en utils/horometro.js)
+    desplazamiento = desplazamientoCasillaRoja(
+      tiempoAcumuladoMs(totalMsAcumulados, estado, engineStartTimestamp, now),
+    );
   } else {
     desplazamiento = valor * 28;
   }
@@ -105,28 +98,20 @@ const ContadorPlanta = ({
   useEffect(() => {
     let intervalo;
     // estado sea booleano (soporta 1/0 o true/false)
-    const plantaEncendida = estado === true || estado === 1;
+    const plantaEncendida = estaEncendida(estado);
 
     const actualizarTiempo = () => {
-      // Total acumulado real en ms
-      let tiempoActualMs = Number(totalMsAcumulados) || 0;
-
-      // Cuanto tiempo paso desde que se encendió la planta
-      if (plantaEncendida && engineStartTimestamp) {
-        tiempoActualMs += Date.now() - engineStartTimestamp;
-      }
-
-      // todo a décimas totales
-      const totalDecimas = Math.floor(tiempoActualMs / 360000);
-
-      // Separa parte entera y decimal
-      const horasEnteras = Math.floor(totalDecimas / 10)
-        .toString()
-        .padStart(5, "0");
-
-      const decima = (totalDecimas % 10).toString();
-
-      setTiempo(`${horasEnteras}${decima}`);
+      // Acumulado + lo que lleva el arranque actual, en texto de 6 cifras (utils/horometro.js)
+      setTiempo(
+        textoHorometro(
+          tiempoAcumuladoMs(
+            totalMsAcumulados,
+            estado,
+            engineStartTimestamp,
+            Date.now(),
+          ),
+        ),
+      );
     };
 
     actualizarTiempo();

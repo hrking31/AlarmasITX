@@ -24,6 +24,14 @@ import ContadorPlanta from "../ContadorPlanta/ContadorPlanta.jsx";
 import { useNotificationContext } from "../../Context/NotificationContext.jsx";
 import Loading from "../Loading/Loading.jsx";
 import ModalUpdateHorometro from "../ModalUpdateHorometro/ModalUpdateHorometro.jsx";
+import { conexionSala, espEnLinea } from "../../utils/conexion.js";
+import { fechaBogota } from "../../utils/fechas.js";
+import { salaCritica } from "../../utils/temperatura.js";
+import {
+  tiempoAcumuladoMs,
+  textoHorometro,
+  totalAGuardar,
+} from "../../utils/horometro.js";
 
 export default function App() {
   const navigate = useNavigate();
@@ -31,6 +39,8 @@ export default function App() {
   const { showNotif } = useNotificationContext();
   const [sensores, setSensores] = useState(null);
   const [umbral, setUmbral] = useState(null);
+  // Bandera de alerta por sala que deja el servidor (/alertas/{sala}/critica)
+  const [alertas, setAlertas] = useState(null);
   const [horas, setHoras] = useState(null);
   const [heartbeat, setHeartbeat] = useState(null);
   const [ac, setAc] = useState(0);
@@ -40,9 +50,13 @@ export default function App() {
   const [selectedSala, setSelectedSala] = useState(null);
   const [loading, setLoading] = useState(true);
   const [fechaSeleccionada, setFechaSeleccionada] = useState(() =>
-    new Date().toLocaleDateString("sv-SE"),
+    fechaBogota(),
   );
   const [isModalOpen, setIsModalOpen] = useState(false);
+  // Valor con el que abre el calibrador del horómetro (se fija al abrirlo)
+  const [valorModal, setValorModal] = useState("000000");
+  // true cuando Firebase lleva unos segundos sin conexión
+  const [sinConexion, setSinConexion] = useState(false);
 
   const [isPortrait, setIsPortrait] = useState(
     window.matchMedia("(orientation: portrait)").matches,
@@ -60,20 +74,45 @@ export default function App() {
     try {
       const dbRef = ref(database, "monitoreo_energia");
 
-      await update(dbRef, {
-        totalMsAcumulados: nuevoTotalMs,
-        // Si la planta sigue encendida NO podemos poner esto en 0: la próxima vez
-        // que se apague, la función en la nube restaría desde el timestamp 0 (época)
-        // y sumaría un número gigantesco al horómetro. Si sigue encendida, lo movemos
-        // a "ahora" para que el conteo en vivo siga siendo correcto desde el valor calibrado.
-        engineStartTimestamp: planta === 1 ? Date.now() : 0,
-      });
+      // «nuevoTotalMs» es lo que debe MARCAR el horómetro ahora, con las horas del
+      // arranque en curso incluidas. Se guarda ese valor menos las horas que ya van
+      // corriendo, y NO se mueve la hora de arranque: al apagar, la función en la nube
+      // suma el ciclo completo (desde el arranque), así que si se moviera, esas horas
+      // se contarían dos veces. (La cuenta está en utils/horometro.js.)
+      const cambios = {
+        totalMsAcumulados: totalAGuardar(
+          nuevoTotalMs,
+          planta,
+          engineStartTimestamp,
+          Date.now(),
+        ),
+      };
+      // Con la planta apagada no hay arranque en curso: se deja en 0
+      if (planta !== 1) cambios.engineStartTimestamp = 0;
+
+      await update(dbRef, cambios);
 
       showNotif("success", "Sincronización exitosa: Horómetro actualizado");
     } catch (error) {
       console.error(error);
       showNotif("error", "Error de red: La calibración no pudo ser enviada");
     }
+  };
+
+  // Abre el calibrador con lo que marca el contador en pantalla (el acumulado más las
+  // horas del arranque en curso), no solo con lo acumulado
+  const abrirCalibrador = () => {
+    setValorModal(
+      textoHorometro(
+        tiempoAcumuladoMs(
+          totalMsAcumulados,
+          planta,
+          engineStartTimestamp,
+          Date.now(),
+        ),
+      ),
+    );
+    setIsModalOpen(true);
   };
 
   // Detecta cambios de orientación (modal) y de tamaño "TV" (gráfica comparativa)
@@ -111,6 +150,28 @@ export default function App() {
       setLoading(false);
     };
 
+    // Sin internet y sin datos guardados, Firebase nunca responde: pasados unos
+    // segundos se deja de mostrar la pantalla de carga
+    const temporizadorCarga = setTimeout(() => setLoading(false), 8000);
+
+    // Aviso «Sin conexión»: solo si la conexión lleva unos segundos caída
+    let temporizadorSinConexion;
+    const unsubConexion = onValue(
+      ref(database, ".info/connected"),
+      (snap) => {
+        clearTimeout(temporizadorSinConexion);
+
+        if (snap.val() === true) {
+          setSinConexion(false);
+        } else {
+          temporizadorSinConexion = setTimeout(
+            () => setSinConexion(true),
+            4000,
+          );
+        }
+      },
+    );
+
     const sensoresRef = ref(database, "sensores");
     const umbralRef = ref(database, "configuracion/umbral");
     const horasRef = ref(database, "configuracion/horas");
@@ -132,6 +193,17 @@ export default function App() {
         if (snap.exists()) setUmbral(snap.val());
       },
       handleError,
+    );
+
+    // La bandera de alerta. Si las reglas aún no dejan leerla, no es un error para el
+    // usuario: la tarjeta usa la regla simple del umbral (utils/temperatura.js)
+    const unsubAlertas = onValue(
+      ref(database, "alertas"),
+      (snap) => setAlertas(snap.exists() ? snap.val() : null),
+      (error) => {
+        console.warn("No se pudo leer /alertas:", error.message);
+        setAlertas(null);
+      },
     );
 
     const unsubHoras = onValue(
@@ -165,8 +237,12 @@ export default function App() {
     );
 
     return () => {
+      clearTimeout(temporizadorCarga);
+      clearTimeout(temporizadorSinConexion);
+      unsubConexion();
       unsubSensores();
       unsubUmbral();
+      unsubAlertas();
       unsubHoras();
       unsubHeartbeat();
       unsubEnergia();
@@ -174,6 +250,9 @@ export default function App() {
   }, [showNotif]);
 
   const AcPlanta = heartbeat?.Sala_sb?.timestamp;
+  // Si el ESP del panel eléctrico no reporta, no se sabe el estado de la red ni del
+  // generador: se muestra «SIN DATOS» en vez de los últimos valores como si fueran actuales
+  const panelOnline = espEnLinea(AcPlanta, now);
   const redCorte = ac === 1;
   const plantaEncendida = planta === 1;
   const engineStart = engineStartTimestamp || 0;
@@ -189,6 +268,15 @@ export default function App() {
 
   return (
     <div className="min-h-svh flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-500">
+      {sinConexion && (
+        <div
+          role="alert"
+          className="w-full bg-red-600 py-1 text-center text-[10px] font-black uppercase tracking-widest text-white md:text-xs"
+        >
+          Sin conexión · se muestran los últimos datos recibidos
+        </div>
+      )}
+
       {/* HEADER - Más compacto en móvil */}
       <header className="w-full mx-auto px-4 md:px-10 flex justify-between items-center shrink-0 pt-2">
         <button
@@ -242,14 +330,20 @@ export default function App() {
               {/* INDICADOR ESTADO RED */}
               <div
                 className={`flex flex-col items-center justify-center rounded-2xl md:rounded-4xl border-2 gap-1 ${
-                  !redCorte
-                    ? "bg-green-50/50 border-green-200 dark:bg-green-900/10 dark:border-green-800"
-                    : "bg-red-50 border-red-500 dark:bg-red-900/30 md:animate-pulse"
+                  !panelOnline
+                    ? "bg-slate-100 border-slate-300 dark:bg-slate-800/40 dark:border-slate-700"
+                    : !redCorte
+                      ? "bg-green-50/50 border-green-200 dark:bg-green-900/10 dark:border-green-800"
+                      : "bg-red-50 border-red-500 dark:bg-red-900/30 md:animate-pulse"
                 }`}
               >
                 <RedAc
                   className={`w-15 h-25 md:w-30 md:h-25 ${
-                    !redCorte ? "text-green-500" : "text-red-500 "
+                    !panelOnline
+                      ? "text-slate-400"
+                      : !redCorte
+                        ? "text-green-500"
+                        : "text-red-500 "
                   }`}
                 />
                 <div className="flex flex-col items-center text-center">
@@ -259,26 +353,34 @@ export default function App() {
                 </div>
                 <span
                   className={`text-xs md:text-lg font-black pb-2 ${
-                    !redCorte ? "text-green-600" : "text-red-600"
+                    !panelOnline
+                      ? "text-slate-400"
+                      : !redCorte
+                        ? "text-green-600"
+                        : "text-red-600"
                   }`}
                 >
-                  {!redCorte ? "OK" : "CORTE"}
+                  {!panelOnline ? "SIN DATOS" : !redCorte ? "OK" : "CORTE"}
                 </span>
               </div>
 
               {/* INDICADOR ESTADO GENERADOR */}
               <div
                 className={`flex flex-col items-center justify-center rounded-2xl md:rounded-4xl border-2 ${
-                  !plantaEncendida
-                    ? "bg-amber-50/50 border-amber-200 dark:bg-amber-900/10 dark:border-amber-800"
-                    : "bg-orange-50 border-red-500 dark:bg-orange-900/30"
+                  !panelOnline
+                    ? "bg-slate-100 border-slate-300 dark:bg-slate-800/40 dark:border-slate-700"
+                    : !plantaEncendida
+                      ? "bg-amber-50/50 border-amber-200 dark:bg-amber-900/10 dark:border-amber-800"
+                      : "bg-orange-50 border-red-500 dark:bg-orange-900/30"
                 }`}
               >
                 <Generador
                   className={`block w-30 h-14 md:w-60 md:h-18 ${
-                    !plantaEncendida
-                      ? "text-amber-400"
-                      : "text-red-500 md:animate-pulse"
+                    !panelOnline
+                      ? "text-slate-400"
+                      : !plantaEncendida
+                        ? "text-amber-400"
+                        : "text-red-500 md:animate-pulse"
                   }`}
                 />
 
@@ -288,14 +390,18 @@ export default function App() {
 
                 <span
                   className={`text-xs md:text-lg font-black ${
-                    !plantaEncendida ? "text-amber-400" : "text-red-500"
+                    !panelOnline
+                      ? "text-slate-400"
+                      : !plantaEncendida
+                        ? "text-amber-400"
+                        : "text-red-500"
                   }`}
                 >
-                  {plantaEncendida ? "ON" : "OFF"}
+                  {!panelOnline ? "SIN DATOS" : plantaEncendida ? "ON" : "OFF"}
                 </span>
 
                 <div
-                  onClick={() => setIsModalOpen(true)}
+                  onClick={abrirCalibrador}
                   className="w-fit h-fit cursor-pointer hover:scale-105 transition-transform pb-2"
                 >
                   <ContadorPlanta
@@ -309,13 +415,8 @@ export default function App() {
                   isOpen={isModalOpen}
                   onClose={() => setIsModalOpen(false)}
                   onSave={handleUpdateMs}
-                  // Se pasamos el valor actual convertido a string de 6 dígitos
-                  valorActual={
-                    Math.floor(acumulados / 3600000)
-                      .toString()
-                      .padStart(5, "0") +
-                    Math.floor(((acumulados / 3600000) % 1) * 10).toString()
-                  }
+                  // Lo que marca el contador en pantalla, en 6 dígitos (fijado al abrir)
+                  valorActual={valorModal}
                 />
               </div>
             </div>
@@ -348,27 +449,22 @@ export default function App() {
         {/* PANEL SALAS */}
         <section className="flex-1 xl:flex-none xl:col-span-8 tv:col-span-7! flex flex-col">
           <div className="grid grid-cols-2 gap-3 md:gap-10 flex-1">
+            {!sensores && (
+              <p className="col-span-2 self-center text-center text-xs font-black uppercase tracking-widest text-slate-400">
+                Sin datos del servidor
+              </p>
+            )}
             {Object.entries(sensores || {}).map(([sala, dataSensores]) => {
               const temperatura = dataSensores.temperatura;
               const humedad = dataSensores.humedad;
               const bateria = dataSensores.bateria;
 
-              // Estado del ESP (Sala 1, 2,3)
-              const heartbeatSensor = heartbeat?.[sala]?.timestamp;
-              // 90s = 1.5x el intervalo de heartbeat (60s) de los ESP; visual únicamente,
+              // Conexión de la sala (regla en utils/conexion.js): heartbeat del ESP en
+              // los últimos 90 s; la Sala 4 necesita además el Bluetooth. Visual únicamente,
               // no afecta si se notifica por Telegram (eso lo controla MARGEN_TIEMPO en el servidor)
-              const espOnline =
-                heartbeatSensor && now - heartbeatSensor < 90000;
-
-              // Si es Sala 4 y su estado Bluetooth
-              const esSala4 = sala === "Sala_4";
-              const bluetoothOK =
-                espOnline && dataSensores?.estado === "online";
-
-              // Si es Sala 4, necesita ESP + BT. Si es otra, solo ESP.
-              const conexionTotalOk = esSala4
-                ? espOnline && bluetoothOK
-                : espOnline;
+              const heartbeatSensor = heartbeat?.[sala]?.timestamp;
+              const { espOnline, esSala4, bluetoothOK, conexionTotalOk } =
+                conexionSala(sala, heartbeatSensor, dataSensores?.estado, now);
 
               const tempMostrar =
                 !conexionTotalOk || isNaN(Number(temperatura))
@@ -388,9 +484,15 @@ export default function App() {
               // Umbral propio de la sala; si aún no se ha configurado uno individual,
               // se usa el valor global "alto" como respaldo (compatibilidad hacia atrás)
               const umbralSala = umbral?.[sala] ?? umbral?.alto;
+              // Rojo según la bandera que deja el servidor (con histéresis), igual
+              // que el aviso de Telegram; sin bandera, la regla simple del umbral
               const esCritico =
                 conexionTotalOk &&
-                dataSensores.temperatura >= (umbralSala ?? Infinity);
+                salaCritica(
+                  alertas?.[sala],
+                  dataSensores.temperatura,
+                  umbralSala,
+                );
               const nombreSala = sala.replace("_", " ");
 
               return (
@@ -416,7 +518,7 @@ export default function App() {
 
                     {/* COLUMNA ESTADO */}
                     <div className="flex flex-col items-end gap-1">
-                      <div className="flex flex-row gap-2">
+                      <div className="flex flex-row gap-2 max-[361px]:flex-col max-[361px]:items-end max-[361px]:gap-1 min-[700px]:max-[1535px]:flex-col min-[700px]:max-[1535px]:items-end min-[700px]:max-[1535px]:gap-1">
                         {/* INDICADOR DE CONEXIÓN */}
                         <StatusWifi isOnline={espOnline} />
                         {esSala4 && <StatusBluetooth isOnline={bluetoothOK} />}
@@ -509,8 +611,7 @@ export default function App() {
               <header className="flex justify-between items-center mb-2 shrink-0">
                 <div className="ml-2 flex flex-col leading-tight">
                   <h2 className="text-cyan-400 font-black text-xl tracking-tighter uppercase">
-                    {fechaSeleccionada ===
-                    new Date().toLocaleDateString("sv-SE")
+                    {fechaSeleccionada === fechaBogota()
                       ? "Live Stream"
                       : "Record"}{" "}
                     {selectedSala.id.replace("_", " ")}

@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -9,9 +10,14 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: "autoUpdate",
+      registerType: "prompt",
+      injectRegister: false,
       includeAssets: ["favicon.ico", "apple-touch-icon.png", "mask-icon.svg"],
       manifest: {
+        id: "/",
+        start_url: "/",
+        scope: "/",
+        lang: "es",
         name: "Alarmas ITX",
         short_name: "ITX",
         description: "Monitoreo de temperatura en tiempo real",
@@ -30,14 +36,16 @@ export default defineConfig({
             type: "image/png",
           },
           {
-            src: "web-app-manifest-512x512.png",
+            src: "maskable-512x512.png",
             sizes: "512x512",
             type: "image/png",
-            purpose: "any maskable", 
+            purpose: "maskable",
           },
         ],
       },
       workbox: {
+        // La imagen para redes no hace falta sin conexión
+        globIgnores: ["**/og-image.png"],
         // Firebase (NetworkFirst: intenta red, si no, usa caché)
         runtimeCaching: [
           {
@@ -59,5 +67,21 @@ export default defineConfig({
   ],
   server: {
     host: "0.0.0.0",
+  },
+  test: {
+    // De fábrica abre un proceso por hilo (15 en el PC del autor): llenó la memoria y el
+    // PC se reinició (22-10-2026). Con 3 basta para estas pruebas.
+    maxWorkers: 3,
+    projects: [
+      {
+        extends: true,
+        test: {
+          // Lógica de las Cloud Functions (functions/logica.js), en Node
+          name: "unitarias",
+          include: ["tests/*.test.js"],
+          environment: "node",
+        },
+      },
+    ],
   },
 });

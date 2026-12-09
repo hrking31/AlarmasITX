@@ -1,81 +1,130 @@
-# ⚡ ALARMAS ITX | Infrastructure Control System
+**Español** · [English](README.en.md)
 
-![License](https://img.shields.io/badge/license-MIT-blueviolet?style=for-the-badge)
-![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
-![Firebase](https://img.shields.io/badge/firebase-%23039BE5.svg?style=for-the-badge&logo=firebase)
-![TailwindCSS](https://img.shields.io/badge/tailwindcss-%2338B2AC.svg?style=for-the-badge&logo=tailwind-css&logoColor=white)
-![IoT](https://img.shields.io/badge/Hardware-ESP32-000000?style=for-the-badge&logo=espressif&logoColor=white)
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/logo-oscuro.svg">
+    <img alt="Alarmas ITX" src="docs/logo/logo-claro.svg" width="420">
+  </picture>
+</h1>
 
-**Alarmas ITX** es una plataforma de monitoreo crítico de última generación diseñada para la supervisión en tiempo real de infraestructura de telecomunicaciones. Con una interfaz de estética **Cyberpunk** y colores neón, el sistema garantiza la integridad térmica y energética de 4 salas técnicas mediante una arquitectura robusta de IoT y Cloud Computing.
+<p align="center">Monitoreo en tiempo real de temperatura y energía para salas técnicas</p>
 
-> [!IMPORTANT]
-> **Live Demo:** Accede a la aplicación en tiempo real aquí: [https://alarmas-itx.web.app/](https://alarmas-itx.web.app/)
+<p align="center">
+  <a href="https://alarmas-itx.web.app/"><strong>Visitar el sitio →</strong></a>
+</p>
+
+Alarmas ITX vigila la temperatura, la humedad y el suministro eléctrico de 4 salas técnicas de telecomunicaciones. Recibe datos de sensores ESP32 y avisa por Telegram cuando algo sale de rango. Tiene un tablero en tiempo real con estética oscura y neón.
+
+[![Revisar](https://github.com/hrking31/AlarmasITX/actions/workflows/ci.yml/badge.svg)](https://github.com/hrking31/AlarmasITX/actions/workflows/ci.yml)
+![License](https://img.shields.io/badge/license-MIT-blueviolet)
+![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB)
+![Firebase](https://img.shields.io/badge/Firebase-039BE5?logo=firebase&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-38B2AC?logo=tailwind-css&logoColor=white)
+
+## Capturas
+
+<p align="center">
+  <img src="docs/capturas/dashboard.webp" alt="Tablero con la temperatura y humedad de las 4 salas, la red comercial y el generador, en un celular" width="28%">
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/capturas/configuracion.webp" alt="Configuración de Telegram, umbral de temperatura y receptores, en un celular" width="28%">
+</p>
+
+<details>
+<summary><b>Ver capturas de horómetro y gráficas</b></summary>
+
+<p align="center">
+  <img src="docs/capturas/horometro.webp" alt="Ventana para actualizar el horómetro del generador, en un celular" width="28%">
+  &nbsp;&nbsp;
+  <img src="docs/capturas/grafica.webp" alt="Gráfica de temperatura de una sala con su umbral, en un celular" width="28%">
+</p>
+
+</details>
+
+## Funciones
+
+| | |
+|---|---|
+| 🌡️ **Temperatura y humedad** | Lectura instantánea de las 4 salas |
+| 📡 **Estado de conexión** | Salud de sensores, proxies Bluetooth y batería de los dispositivos inalámbricos |
+| ⚡ **Energía** | Red comercial y generador, con horómetro de horas de uso |
+| 📈 **Gráficas** | Gráfica de cada sala por día, con historial de 60 días, y una comparativa de todas las salas en pantallas grandes |
+| 🔔 **Alertas por Telegram** | Temperatura alta (con recordatorio cada 30 min), cortes de energía, generador, dispositivos desconectados, sensores sin lectura y batería baja |
+| ⚙️ **Configuración** | Token de Telegram con mensaje de prueba, receptores, umbral por sala y horas visibles de la gráfica comparativa (1 a 24 h) |
+| 🔐 **Acceso** | Inicio de sesión de administrador y recuperación de cuenta |
+| 📲 **Instalable** | Se instala en el celular como aplicación y avisa cuando hay una versión nueva |
+
+## Tecnologías
+
+React 19 · Vite · Tailwind CSS 4 · Recharts · Firebase (Realtime Database, Firestore, Auth, Cloud Functions) · Telegram Bot API · ESPHome
+
+## Cómo funciona
+
+1. Los sensores ESP32 y ESP8266 envían cada 60 segundos sus lecturas y su señal de vida a Firebase.
+2. Seis Cloud Functions vigilan los datos y avisan por Telegram:
+   - `notificarTemperatura`: avisa al pasar el umbral y al volver a la normalidad.
+   - `notificarEnergia`: avisa cortes de red y encendido o apagado del generador, con un filtro de 20 s contra el rebote del relé, y suma las horas al horómetro aunque Telegram no esté configurado.
+   - `verificarConexionSensores`: cada 5 minutos avisa de dispositivos sin señal de vida (más de 5 minutos), sensores sin lectura, batería baja y repite el aviso cada 30 minutos mientras una sala siga con temperatura alta.
+   - `respaldarHistorialDiario`: a las 00:01 compacta en Firestore el día anterior y los 2 anteriores si faltaba alguno.
+   - `limpiarGraficaHistorica`: a las 03:00 limpia lo ya respaldado y borra lo de más de 60 días.
+   - `enviarPruebaTelegram`: envía un mensaje de prueba a los receptores desde el panel de configuración, solo con sesión iniciada.
+
+   Si Telegram rechaza un mensaje, se reintenta y el aviso no se da por hecho hasta que llega al menos a un receptor.
+3. El tablero lee el estado vivo de la base de datos en tiempo real. Para fechas pasadas consulta el historial en Firestore.
+
+La configuración de los sensores está en [EspHomeRey](https://github.com/hrking31/EspHomeRey/tree/main/AlarmasItx).
+
+## Probar en local
+
+Requiere Node.js y un proyecto de Firebase propio.
+
+```bash
+npm install
+npm run dev
+```
+
+Para las funciones de la nube, desde la carpeta `functions/`: `npm install` y `npm run serve` (emulador).
+
+## Variables de entorno
+
+Crea un archivo `.env` en la raíz con los datos de tu proyecto de Firebase:
+
+| Variable |
+|---|
+| `VITE_FIREBASE_API_KEY` |
+| `VITE_FIREBASE_AUTH_DOMAIN` |
+| `VITE_FIREBASE_PROJECT_ID` |
+| `VITE_FIREBASE_STORAGE_BUCKET` |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` |
+| `VITE_FIREBASE_APP_ID` |
+| `VITE_FIREBASE_DATABASE_URL` |
+
+## Pruebas
+
+Cubren la lógica, sin necesidad de Firebase ni navegador: en las Cloud Functions (umbral de temperatura, ciclo del generador y horómetro) y en el tablero (cuenta del horómetro y regla de conexión de cada sala).
+
+| Comando | Qué hace |
+|---|---|
+| `npm test` | Corre todas las pruebas una vez |
+| `npm run test:watch` | Las vuelve a correr al guardar cambios |
+
+## Licencia
+
+El código se publica bajo la licencia [MIT](LICENSE). © 2026 Hernando Rey.
 
 ---
 
-## 📸 Visual Stack (Preview)
+<p align="center">
+  <a href="https://hernandorey-31.web.app/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hrking31/hrking31/main/firma/firma-es-oscuro.svg">
+      <img alt="Hernando Rey, Desarrollador Full Stack e Ingeniero Electrónico" src="https://raw.githubusercontent.com/hrking31/hrking31/main/firma/firma-es-claro.svg" width="100%">
+    </picture>
+  </a>
+</p>
 
-> [!TIP]
-> La interfaz utiliza efectos de cristal (Glassmorphism), bordes neón vibrantes y un modo oscuro profundo para una visualización técnica de alto impacto.
-
-| Dashboard | Configuración & Alertas | Actualizar Horómetro | Gráficas en Tiempo Real |
-| :--- | :--- | :--- | :--- |
-| <img src="./src/assets/DashboardPrincipalDark.webp" height="400"> | <img src="./src/assets/DashboardConfigDark.webp" height="400"> | <img src="./src/assets/Horometro.webp" height="400"> | <img src="./src/assets/GraficaMovil.webp" height="400"> |
-
----
-
-## 🛠️ Hardware & Ecosistema IoT
-
-El sistema recolecta datos de una red mixta de sensores inteligentes:
-* **Sensores Locales:** ESP32 D1 Mini con **DHT11** o **SHT30**.
-* **Sensores Bluetooth:** Xiaomi Mi Temperature & Humidity Monitor 2 (**LYWSD03MMC**) flasheados con firmware **BTHome**.
-* **Gateways / Proxies:** ESP32 C6, WT32-ETH (Ethernet) y ESP32 básicos actuando como puentes Bluetooth para la nube.
-* **Monitoreo Eléctrico:** Sensor basado en ESP32 para detectar el estado de la red comercial (AC) y el encendido del generador.
-
-👉 **[Acceder al Repositorio de Configuración YAML (Sensores)](https://github.com/hrking31/EspHomeRey/tree/main/AlarmasItx)**
-
----
-
-## 🚀 Características Principales
-
-### 🖥️ Dashboard de Monitoreo
-* **Real-Time Data:** Visualización instantánea de temperatura y humedad de las 4 salas.
-* **Estado de Conexión:** Indicadores visuales de salud para los sensores, proxies BT y niveles de batería de los dispositivos inalámbricos.
-* **Gestión Energética:** Monitor de suministro AC y estado del Generador con **Horómetro integrado** (conteo de horas de uso).
-
-### 📈 Análisis de Datos
-* **Gráficas Dinámicas:** Selector de rango desde 1 hora hasta 24 horas en la vista principal.
-* **Vista Detallada:** Acceso a gráficas a pantalla completa (12:00 AM - 11:59 PM) al hacer clic en cualquier sala.
-* **Historial Extendido:** Navegador de datos históricos de hasta **60 días** mediante un selector de fecha inteligente.
-
-### ⚙️ Configuración Avanzada
-* **Gestión de Notificaciones:** Edición de Token de Telegram y administración de IDs de receptores.
-* **Control de Umbrales:** Ajuste de límites críticos de temperatura y personalización de la vista de gráficas.
-* **Seguridad:** Sistema de Login, recuperación de cuenta y lista de usuarios conectados en tiempo real.
-
----
-
-## 🧠 Backend Logic: Firebase Cloud Functions
-
-El núcleo del sistema reside en 5 funciones automatizadas que procesan la telemetría y gestionan la persistencia:
-
-1.  **`notificarTemperatura`**: Monitorea el nodo `/sensores/` en la RTDB. Si la temperatura supera el umbral configurado, envía una alerta crítica a Telegram y cambia el estado de la sala a "Alta". Se encarga también de notificar cuando la temperatura vuelve a la normalidad.
-2.  **`notificarEnergia`**: Escucha cambios en el suministro eléctrico. Informa inmediatamente si hay un corte de energía comercial o si el generador ha sido activado/apagado, manteniendo un registro del estado anterior para evitar duplicados.
-3.  **`verificarConexionSensores`**: Un scheduler que corre cada **5 minutos**. Compara el *timestamp* del último reporte de cada ESP32 contra la hora actual. Si el retraso supera los 2 minutos, marca el dispositivo como offline y dispara una alerta de desconexión.
-4.  **`respaldarHistorialDiario`**: Se ejecuta al final de cada día para optimizar el almacenamiento. Toma todos los puntos de datos de la RTDB, los ordena y los compacta en un solo documento de **Firestore**, garantizando que las consultas históricas sean ultra rápidas.
-5.  **`limpiarGraficaHistorica`**: Tarea de mantenimiento diario a las 3:00 AM. Borra los datos del día anterior de la RTDB (una vez respaldados) y elimina los registros de Firestore que tienen más de **60 días** para mantener el sistema eficiente y libre de basura.
-
----
-
-## 📦 Tecnologías Utilizadas
-
-* **Frontend:** React.js, Tailwind CSS (Custom Neon Theme), Framer Motion.
-* **Backend:** Firebase Cloud Functions (Node.js).
-* **Base de Datos:** Realtime Database (Estado vivo) & Firestore (Históricos).
-* **Autenticación:** Firebase Auth.
-* **Notificaciones:** Telegram Bot API.
-
----
-
-© 2026 Developed by Hernando Rey — Crafted with love and coffee ☕.
-*"In code we trust, in sensors we monitor."*
+<p align="center">
+  <a href="https://hernandorey-31.web.app/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hrking31/hrking31/main/firma/boton-portafolio-oscuro.svg"><img alt="Portafolio" src="https://raw.githubusercontent.com/hrking31/hrking31/main/firma/boton-portafolio-claro.svg" height="41"></picture></a>
+  <a href="https://www.linkedin.com/in/hernandorey/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hrking31/hrking31/main/firma/boton-linkedin-oscuro.svg"><img alt="LinkedIn" src="https://raw.githubusercontent.com/hrking31/hrking31/main/firma/boton-linkedin-claro.svg" height="41"></picture></a>
+  <a href="https://github.com/hrking31"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hrking31/hrking31/main/firma/boton-github-oscuro.svg"><img alt="GitHub" src="https://raw.githubusercontent.com/hrking31/hrking31/main/firma/boton-github-claro.svg" height="41"></picture></a>
+  <a href="https://mail.google.com/mail/?view=cm&amp;fs=1&amp;to=hrking31@gmail.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hrking31/hrking31/main/firma/boton-correo-oscuro.svg"><img alt="hrking31@gmail.com" src="https://raw.githubusercontent.com/hrking31/hrking31/main/firma/boton-correo-claro.svg" height="41"></picture></a>
+</p>

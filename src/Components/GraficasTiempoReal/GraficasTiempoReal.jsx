@@ -14,6 +14,7 @@ import { database, firestore } from "../../Firebase/Firebase.js";
 import { useDarkMode } from "../../Context/DarkModeContext";
 import { useNotificationContext } from "../../Context/NotificationContext.jsx";
 import Loading from "../Loading/Loading.jsx";
+import { fechaBogota, horaBogota } from "../../utils/fechas";
 
 export default function GraficaTiempoReal({
   salaId,
@@ -38,10 +39,7 @@ export default function GraficaTiempoReal({
       if (!mapa[minutoTs]) {
         mapa[minutoTs] = {
           ts: minutoTs,
-          hora: new Date(minutoTs).toLocaleTimeString("es-CO", {
-            hour: "numeric",
-            minute: "2-digit",
-          }),
+          hora: horaBogota(minutoTs),
           temp: null,
         };
       }
@@ -70,10 +68,7 @@ export default function GraficaTiempoReal({
         while (cursor < siguiente) {
           resultado.push({
             ts: cursor,
-            hora: new Date(cursor).toLocaleTimeString("es-CO", {
-              hour: "numeric",
-              minute: "2-digit",
-            }),
+            hora: horaBogota(cursor),
             temp: null,
           });
           cursor += 60000;
@@ -89,16 +84,8 @@ export default function GraficaTiempoReal({
     setLoading(true);
     setDatos([]);
 
-    // Se ajusta a la zona horaria de Colombia
-    const obtenerFechaLocal = () => {
-      const ahora = new Date();
-      const offset = ahora.getTimezoneOffset() * 60000;
-      const localISOTime = new Date(ahora - offset).toISOString().split("T")[0];
-      return localISOTime;
-    };
-
-    // La fecha seleccionada es HOY
-    const hoy = obtenerFechaLocal();
+    // La fecha seleccionada es HOY (en hora de Colombia, como el servidor y los ESP)
+    const hoy = fechaBogota();
     const esHoy = fechaSeleccionada === hoy;
 
     if (esHoy) {

@@ -12,6 +12,7 @@ import {
 import { ref, onValue } from "firebase/database";
 import { database } from "../../Firebase/Firebase.js";
 import { useDarkMode } from "../../Context/DarkModeContext";
+import { fechaBogota, horaBogota } from "../../utils/fechas";
 
 // Colores neón para identificar cada sala
 const COLORES_SALAS = {
@@ -40,7 +41,7 @@ export default function GraficaComparativa() {
   }, []);
 
   useEffect(() => {
-    const hoy = new Date().toLocaleDateString("sv-SE");
+    const hoy = fechaBogota();
     const ahora = Date.now();
     const tsInicioVentana = ahora - horas * 3600 * 1000;
 
@@ -95,7 +96,7 @@ export default function GraficaComparativa() {
             if (!nuevoMapa[minutoTs]) {
               nuevoMapa[minutoTs] = {
                 ts: minutoTs,
-                hora: new Date(minutoTs).toLocaleTimeString("es-CO", {
+                hora: horaBogota(minutoTs, {
                   hour: "2-digit",
                   minute: "2-digit",
                   hour12: true,

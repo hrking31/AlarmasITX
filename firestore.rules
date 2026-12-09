@@ -1,0 +1,15 @@
+rules_version = '2';
+
+// Reglas de Firestore — Alarmas ITX.
+// Solo existe la colección "historicos" (un documento por sala y día, con las lecturas
+// compactadas). La app solo la LEE, para las gráficas de días anteriores. La escribe y
+// la limpia únicamente el servidor (Cloud Functions con el SDK de administrador, que no
+// pasa por estas reglas). Todo lo demás queda cerrado.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /historicos/{documento} {
+      allow read: if true;
+      allow write: if false;
+    }
+  }
+}
