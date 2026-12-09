@@ -123,6 +123,6 @@ El relé que informa el estado del generador **rebota** al abrir y al cerrar, y 
 
 ### Cabeceras de hosting (2026-12-09, desplegadas)
 - `firebase.json` añade cabeceras de seguridad a todo el sitio (nosniff, X-Frame-Options DENY, Referrer-Policy, Permissions-Policy, HSTS sin `includeSubDomains`, COOP `same-origin`) y caché `immutable` para `/assets/**` y `/workbox-*.js`. `index.html`, `sw.js` y `manifest.webmanifest` siguen con `no-cache`.
-- La política de contenido va en modo AVISO (`Content-Security-Policy-Report-Only`): no bloquea nada. Después de desplegar, abrir la app y el panel con la consola del navegador y revisar que no avise nada; solo entonces cambiar la cabecera a `Content-Security-Policy`.
+- La política de contenido va en **bloqueo** (`Content-Security-Policy`) desde el 2026-12-09, tras comprobar en el sitio publicado que la consola no avisaba nada. Si al cambiar la app algo deja de cargar con un «Refused to…» en la consola, hay que añadir ese origen a la política en `firebase.json`.
 - Si se edita el script en línea de `index.html` (modo oscuro), hay que recalcular su huella `sha256` en la política.
 - Las funciones corren `npm run lint` antes de `firebase deploy` (`predeploy`).
