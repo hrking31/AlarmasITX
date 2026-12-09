@@ -28,3 +28,6 @@ dev-dist
 *.njsproj
 *.sln
 *.sw?
+
+# Caché que genera Firebase al publicar
+.firebase/

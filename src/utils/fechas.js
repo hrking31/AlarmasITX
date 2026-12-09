@@ -3,7 +3,7 @@
 // desde otra zona vería «hoy» en otro día y las gráficas saldrían vacías.
 // Se prueba en tests/fechas.test.js.
 
-export const ZONA_HORARIA = "America/Bogota";
+const ZONA_HORARIA = "America/Bogota";
 
 // "2026-03-09": el día de hoy en Bogotá (o el de la fecha que se pase)
 export const fechaBogota = (ahora = new Date()) =>

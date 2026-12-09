@@ -112,8 +112,7 @@ El relé que informa el estado del generador **rebota** al abrir y al cerrar, y 
 - «Horas visibles» (`configuracion/horas`) solo afecta la gráfica comparativa de pantallas ≥1800 px.
 
 ### Frontend gotchas
-- `src/Views/index.js` aliases `ViewDashboard` straight to `Components/Dashboard/Dashboard.jsx` — `src/Views/ViewDashboard/ViewDashboard.jsx` is dead code, not part of the routing.
-- `src/pruebas.jsx` is an unused scratch file, not imported anywhere.
+- `src/Views/index.js` aliases `ViewDashboard` straight to `Components/Dashboard/Dashboard.jsx` (there is no `src/Views/ViewDashboard/` folder).
 - `ProtectedRoute` (`Components/ProtectedRoutes/ProtectedRoutes.jsx`) redirects unauthenticated users to `/` (the public dashboard), not to `/ViewLogin` — there's no dedicated "please log in" route.
 - `Sala_4` is the only room wired to a Bluetooth sensor in addition to its ESP32 proxy; connectivity for it requires both `espOnline` (heartbeat) and `estado === "online"` (BT), whereas `Sala_1..3` only need the heartbeat. This asymmetry is hardcoded in `Dashboard.jsx`, not derived from data.
 - Cloud Functions use CommonJS (`require`/`exports`) with double-quote/Google-style ESLint rules; the frontend uses ESM with the default `eslint:recommended` + React config. Don't mix conventions across the two packages.
