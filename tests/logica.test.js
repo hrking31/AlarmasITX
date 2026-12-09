@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 const require = createRequire(import.meta.url);
 const {
   DURACION_DECIMA_HORA,
+  esNumero,
   getFechaLocal,
   msAHorometroSBL,
   umbralDeSala,
@@ -31,6 +32,23 @@ const {
   enviarMensajeTelegram,
   resumirEnvios,
 } = require("../functions/logica.js");
+
+describe("lectura numérica válida", () => {
+  it("acepta números, también el cero y los negativos", () => {
+    expect(esNumero(25.3)).toBe(true);
+    expect(esNumero(0)).toBe(true);
+    expect(esNumero(-4)).toBe(true);
+  });
+
+  it("rechaza lo que el sensor manda cuando falla: texto, vacío y valores no finitos", () => {
+    expect(esNumero("25.3")).toBe(false);
+    expect(esNumero("null")).toBe(false);
+    expect(esNumero(null)).toBe(false);
+    expect(esNumero(undefined)).toBe(false);
+    expect(esNumero(NaN)).toBe(false);
+    expect(esNumero(Infinity)).toBe(false);
+  });
+});
 
 describe("fecha local (Colombia, UTC-5)", () => {
   it("a las 03:00 UTC todavía es el día anterior en Colombia", () => {
