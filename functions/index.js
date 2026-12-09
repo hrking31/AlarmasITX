@@ -633,7 +633,7 @@ exports.respaldarHistorialDiario = onSchedule(
 // ADMINISTRADORES
 // Solo los administradores modifican algo (configuración, cuentas). Se reconocen por
 // una marca en su sesión (custom claim "admin"), que el servidor pone al crear la
-// cuenta con crearUsuario, o con functions/scripts/hacer-admin.js para las primeras.
+// cuenta con crearUsuario (las dos primeras se marcaron a mano, una sola vez).
 // La marca llega en la sesión: tras recibirla hay que cerrar sesión y volver a entrar.
 const exigirAdministrador = async (request) => {
   if (!request.auth) {
@@ -694,7 +694,7 @@ exports.eliminarUsuario = onCall(async (request) => {
     uidSolicitante: request.auth.uid,
     uidObjetivo: uid,
     uidsAdmins: admins.map((a) => a.uid),
-    // El propietario (marca "propietario", solo con functions/scripts/hacer-admin.js)
+    // El propietario (marca "propietario", puesta a mano una sola vez; ninguna función la da)
     // no puede ser eliminado por ningún otro administrador.
     uidsProtegidos: admins.filter((a) => a.propietario).map((a) => a.uid),
   });

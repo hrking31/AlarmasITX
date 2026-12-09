@@ -43,8 +43,8 @@
       Configuración. El tablero público solo necesita el umbral y las horas
       visibles. El token del bot de Telegram y los receptores (/telegram) los lee
       y escribe solo un ADMINISTRADOR: quien lleve la marca "admin" en su sesión
-      (la pone el servidor al crear la cuenta; ver crearUsuario y
-      functions/scripts/hacer-admin.js). Desplegar estas reglas SOLO después de
+      (la pone el servidor al crear la cuenta; ver crearUsuario, y las
+      dos primeras cuentas se marcaron a mano). Desplegar estas reglas SOLO después de
       marcar a los administradores y de que vuelvan a iniciar sesión; si no, el
       panel de configuración no podría guardar nada.
     */
