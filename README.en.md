@@ -56,7 +56,7 @@ Alarmas ITX watches the temperature, humidity and power supply of 4 telecom tech
 
 ## Technologies
 
-React 19 · Vite · Tailwind CSS 4 · Recharts · Firebase (Realtime Database, Firestore, Auth, Cloud Functions) · Telegram Bot API · ESPHome
+JavaScript · React 19 · Vite · Tailwind CSS 4 · Recharts · Firebase (Realtime Database, Firestore, Auth, Cloud Functions) · Telegram Bot API · ESPHome
 
 ## How it works
 
