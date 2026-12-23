@@ -56,7 +56,7 @@ Alarmas ITX vigila la temperatura, la humedad y el suministro eléctrico de 4 sa
 
 ## Tecnologías
 
-React 19 · Vite · Tailwind CSS 4 · Recharts · Firebase (Realtime Database, Firestore, Auth, Cloud Functions) · Telegram Bot API · ESPHome
+JavaScript · React 19 · Vite · Tailwind CSS 4 · Recharts · Firebase (Realtime Database, Firestore, Auth, Cloud Functions) · Telegram Bot API · ESPHome
 
 ## Cómo funciona
 
